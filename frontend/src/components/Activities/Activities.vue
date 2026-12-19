@@ -4,11 +4,24 @@
     v-model:showFilesUploader="showFilesUploader"
     v-model:emailBox="emailBox"
     :title="title"
+    :label="currentTab?.label"
     :doc="doc"
     :modalRef="modalRef"
+    :tabs="tabs"
+    :customPane="Boolean(tabComponent)"
   />
   <FadedScrollableDiv class="flex flex-col h-full overflow-y-auto">
-    <QuotationsList v-if="title == 'Quotations'" :deal="docname" />
+    <div v-if="tabComponent" class="flex flex-col h-full">
+      <component
+        :is="tabComponent"
+        :key="currentTab.value"
+        :doctype="doctype"
+        :docname="docname"
+        :doc="doc"
+        :tab="currentTab"
+      />
+    </div>
+    <QuotationsList v-else-if="title == 'Quotations'" :deal="docname" />
     <div
       v-else-if="all_activities?.loading"
       class="flex flex-1 flex-col items-center justify-center gap-3 text-2xl-medium text-ink-gray-4"
@@ -16,54 +29,18 @@
       <LoadingIndicator class="h-6 w-6" />
       <span>{{ __('Loading...') }}</span>
     </div>
-    <div
-      v-else-if="
-        activities?.length || (messages.messages.length && title == 'WhatsApp')
-      "
-      class="activities"
-    >
-      <div v-if="title == 'WhatsApp' && messages.messages.length">
-        <MessageList
-          class="px-3 pb-4 sm:px-10"
-          :messages="messages.messages"
-          :loading="messages.loading"
-          :sender-name="senderName"
-          row-class="activity"
-          :you-label="__('You')"
-          :reacted-by-label="__('Reacted by')"
-          :reply-label="__('Reply')"
-          :replying-to-label="__('Replying to')"
-          :react-label="__('React')"
-          :failed-message-label="__('Failed to send message')"
-          :today-label="__('Today')"
-          :yesterday-label="__('Yesterday')"
-          @reply="messages.setReplyTo"
-          @react="
-            ({ messageName, emoji }) => messages.react(messageName, emoji)
-          "
-        >
-          <!--
-            Incoming only. WhatsApp sends from one shared business number and the message
-            carries no owner, so an outgoing avatar could only be a guess at which agent
-            sent it.
-          -->
-          <template #avatar="{ message }">
-            <Avatar
-              v-if="message.direction === 'Incoming'"
-              size="lg"
-              :label="senderName"
-              :image="doc.image"
-            />
-          </template>
-        </MessageList>
-      </div>
+    <div v-else-if="title == 'Events'" class="activity flex h-full flex-col">
+      <EventArea :doctype="doctype" :docname="docname" />
+    </div>
+    <div v-else-if="activities?.length" class="activities">
       <div
-        v-else-if="title == 'Notes'"
+        v-if="title == 'Notes'"
         class="grid grid-cols-1 gap-4 px-3 pb-3 sm:px-10 sm:pb-5 lg:grid-cols-2 xl:grid-cols-3"
       >
         <div
           v-for="note in activities"
           :key="note.name"
+          :id="note.name"
           @click="openNote(note, { edit: () => modalRef.showNote(note) })"
         >
           <NoteArea
@@ -209,9 +186,16 @@
           </div>
           <div
             v-if="activity.activity_type == 'communication'"
+            :id="activity.name"
             class="pb-5 mt-px"
           >
-            <EmailArea :activity="activity" :emailBox="emailBox" />
+            <EmailArea
+              :activity="activity"
+              :emailBox="emailBox"
+              :doctype="doctype"
+              :docname="docname"
+              @reload="all_activities.reload()"
+            />
           </div>
           <div
             v-else-if="activity.activity_type == 'comment'"
@@ -474,7 +458,6 @@
       class="flex h-full min-h-0 flex-col overflow-hidden px-3 sm:px-10"
     >
       <DataFields
-        v-model:fieldLayoutTabIndex="fieldLayoutTabIndex"
         v-model:fieldLayoutTabName="fieldLayoutTabName"
         :doctype="doctype"
         :docname="docname"
@@ -484,66 +467,23 @@
     </div>
     <EmptyState
       v-else
-      :title="emptyText"
-      :description="emptyTextDescription"
-      :icon="emptyTextIcon"
-      :top="top"
+      inline
+      :name="__(title)"
+      :title="emptyState.title"
+      :description="emptyState.description"
+      :icon="emptyState.icon"
     />
   </FadedScrollableDiv>
   <div>
     <CommunicationArea
-      v-if="['Emails', 'Comments', 'Activity'].includes(title)"
+      v-if="!tabComponent && ['Emails', 'Comments', 'Activity'].includes(title)"
       ref="emailBox"
       v-model="doc"
       v-model:reload="reload_email"
       :doctype="doctype"
       @scroll="scroll"
     />
-    <div
-      v-if="title == 'WhatsApp' && !hasMobileNumber"
-      class="mx-3 mb-2.5 flex items-center gap-2 rounded-6 bg-surface-gray-2 px-3 py-2 text-sm text-ink-gray-7 sm:mx-10"
-    >
-      <span
-        class="lucide-info size-4 shrink-0 text-ink-amber-5"
-        aria-hidden="true"
-      />
-      {{ __('Add a mobile number to send WhatsApp messages.') }}
-    </div>
-    <MessageInput
-      v-else-if="title == 'WhatsApp'"
-      v-bind="messages"
-      class="mx-3 mb-2.5 sm:mx-10"
-      :sender-name="senderName"
-      :placeholder="__('Type your message here...')"
-      :you-label="__('You')"
-      :upload-document-label="__('Upload Document')"
-      :upload-image-label="__('Upload Image')"
-      :upload-video-label="__('Upload Video')"
-      :caption-placeholder="__('Add a caption...')"
-      :send-label="__('Send')"
-      :replying-to-label="__('Replying to')"
-      :dismiss-reply-label="__('Dismiss reply')"
-      @send="onWhatsAppSent"
-    >
-      <template #leading-actions>
-        <Button
-          variant="ghost"
-          :tooltip="__('Send Template')"
-          :icon="EmailTemplateIcon"
-          @click="showWhatsAppTemplates = true"
-        />
-      </template>
-    </MessageInput>
   </div>
-  <WhatsAppTemplateSelectorModal
-    v-if="whatsappEnabled"
-    v-model="showWhatsAppTemplates"
-    :doctype="doctype"
-    :docname="docname"
-    :doc="doc"
-    :to="doc.mobile_no"
-    @sent="onTemplateSent"
-  />
   <AllModals
     ref="modalRef"
     v-model="all_activities"
@@ -576,13 +516,12 @@ import DataFields from '@/components/Activities/DataFields.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import ActivityIcon from '@/components/Icons/ActivityIcon.vue'
 import EmailIcon from '@/components/Icons/EmailIcon.vue'
-import DetailsIcon from '@/components/Icons/DetailsIcon.vue'
+import CalendarIcon from '@/components/Icons/CalendarIcon.vue'
 import PhoneIcon from '@/components/Icons/PhoneIcon.vue'
 import NoteIcon from '@/components/Icons/NoteIcon.vue'
 import TaskIcon from '@/components/Icons/TaskIcon.vue'
 import AttachmentIcon from '@/components/Icons/AttachmentIcon.vue'
-import WhatsAppIcon from '@/components/Icons/WhatsAppIcon.vue'
-import EmailTemplateIcon from '@/components/Icons/EmailTemplateIcon.vue'
+import EventArea from '@/components/Activities/EventArea.vue'
 import LoadingIndicator from '@/components/Icons/LoadingIndicator.vue'
 import EmptyState from '@/components/ListViews/EmptyState.vue'
 import LeadsIcon from '@/components/Icons/LeadsIcon.vue'
@@ -596,24 +535,22 @@ import InboundCallIcon from '@/components/Icons/InboundCallIcon.vue'
 import OutboundCallIcon from '@/components/Icons/OutboundCallIcon.vue'
 import FadedScrollableDiv from '@/components/FadedScrollableDiv.vue'
 import CommunicationArea from '@/components/CommunicationArea.vue'
-import WhatsAppTemplateSelectorModal from '@/components/Modals/WhatsAppTemplateSelectorModal.vue'
+import WhatsAppTab from '@/components/Activities/WhatsAppTab.vue'
 import AllModals from '@/components/Activities/AllModals.vue'
 import FilesUploader from '@/components/FilesUploader/FilesUploader.vue'
 import TimelineTimestamp from '@/components/Activities/TimelineTimestamp.vue'
 import { startCase } from '@/utils'
+import { parseActivityHash } from '@/utils/activityHash'
 import { globalStore } from '@/stores/global'
 import { usersStore } from '@/stores/users'
 import { useTimelinePreferences } from '@/composables/useTimelinePreferences'
-import { whatsappEnabled } from '@/composables/whatsapp'
 import { useDocument } from '@/data/document'
-import { MessageInput, MessageList, useMessages } from '@whatsapp/ui'
-import { useTelemetry } from '@framework/ui/telemetry'
-import { Avatar, Button, createResource, toast } from 'frappe-ui'
+import { subscribeToDoc } from '@framework/ui/socket'
+import { Button, createResource, toast } from 'frappe-ui'
 import { useElementVisibility } from '@vueuse/core'
 import {
   ref,
   computed,
-  h,
   markRaw,
   watch,
   nextTick,
@@ -624,7 +561,6 @@ import { useRoute } from 'vue-router'
 
 const { $socket } = globalStore()
 const { getUser } = usersStore()
-const { capture } = useTelemetry()
 const { isNewestFirst } = useTimelinePreferences()
 const { openNote } = useNoteView()
 
@@ -661,19 +597,28 @@ const doc = computed(() => _document.doc || {})
 const reload_email = ref(false)
 const modalRef = ref(null)
 const showFilesUploader = ref(false)
-const fieldLayoutTabIndex = ref(0)
 const fieldLayoutTabName = ref('')
 
-const title = computed(
+const currentTab = computed(
+  () => props.tabs?.find((tab) => tab.value === activeTab.value) || null,
+)
+
+const title = computed(() => currentTab.value?.name || 'Activity')
+
+// WhatsApp draws its own pane, as a script's tab does
+const tabComponent = computed(
   () =>
-    props.tabs?.find((tab) => tab.value === activeTab.value)?.name ||
-    'Activity',
+    currentTab.value?.component ||
+    (title.value === 'WhatsApp' ? markRaw(WhatsAppTab) : null),
 )
 
 const changeTabTo = (tabName) => {
   if (!props.tabs?.some((tab) => tab.value === tabName)) return
   activeTab.value = tabName
 }
+
+// Data loads after mount, so the first load is what lands on a linked row.
+let linkedRowOnLoad = linkedRow(route.hash)
 
 const all_activities = createResource({
   url: 'crm.api.activities.get_activities',
@@ -683,55 +628,26 @@ const all_activities = createResource({
   transform: ([versions, calls, notes, tasks, attachments]) => {
     return { versions, calls, notes, tasks, attachments }
   },
-  onSuccess: () => nextTick(() => scroll()),
+  onSuccess: () =>
+    nextTick(() => {
+      scroll(linkedRowOnLoad)
+      linkedRowOnLoad = null
+    }),
   onError: (error) => {
     toast.error(error.messages?.[0] || __('Failed to load activities'))
   },
 })
 
-const showWhatsAppTemplates = ref(false)
-const hasMobileNumber = computed(() => Boolean(doc.value?.mobile_no))
-
-const references = computed(() => {
-  const list = [[props.doctype, props.docname]]
-  // a Deal also shows the messages logged against the Lead it was converted from
-  if (props.doctype === 'CRM Deal' && doc.value?.lead)
-    list.push(['CRM Lead', doc.value.lead])
-  return list
-})
-
-const senderName = computed(
-  () =>
-    [doc.value?.first_name, doc.value?.last_name].filter(Boolean).join(' ') ||
-    doc.value?.lead_name ||
-    doc.value?.mobile_no ||
-    __('Contact'),
-)
-
-const messages = useMessages({
-  references,
-  to: () => doc.value?.mobile_no,
-})
-
-watch(
-  () => messages.error,
-  (error) => {
-    if (error) toast.error(error.messages?.[0] || error.message || __('Error'))
-  },
-)
-
-watch(
-  () => messages.messages.length,
-  () => nextTick(() => scroll()),
-)
+// counted, so leaving here does not drop the WhatsApp thread sharing this room out of it
+let leaveRoom = () => {}
 
 onBeforeUnmount(() => {
   $socket.off('docinfo_update', handleDocinfoUpdate)
-  $socket.emit('doc_unsubscribe', props.doctype, props.docname)
+  leaveRoom()
 })
 
 onMounted(() => {
-  $socket.emit('doc_subscribe', props.doctype, props.docname)
+  leaveRoom = subscribeToDoc($socket, props.doctype, props.docname)
   $socket.on('docinfo_update', handleDocinfoUpdate)
 
   nextTick(() => scrollToHash(route.hash))
@@ -741,11 +657,17 @@ onMounted(() => {
 // activity on the page already open (like a mention notification) scroll here.
 watch(
   () => route.hash,
-  (hash) => hash && scrollToHash(hash),
+  (hash) => parseActivityHash(hash).anchor && scrollToHash(hash),
 )
 
+function linkedRow(hash) {
+  const { anchor } = parseActivityHash(hash)
+  if (!anchor || props.tabs?.some((tab) => tab.value === anchor)) return null
+  return anchor
+}
+
 function scrollToHash(hash) {
-  const id = hash.slice(1) || null
+  const id = parseActivityHash(hash).anchor || null
   let tabNames = props.tabs?.map((tab) => tab.name)
   if (!tabNames?.includes(id)) {
     scroll(id)
@@ -762,16 +684,6 @@ function handleDocinfoUpdate({ doc, key }) {
 
   all_activities.reload()
   _document.reload()
-}
-
-function onTemplateSent() {
-  capture('send_whatsapp_template', { doctype: props.doctype })
-  messages.reload()
-}
-
-function onWhatsAppSent(payload) {
-  capture(payload.attach ? 'whatsapp_upload_file' : 'whatsapp_send_message')
-  scroll()
 }
 
 function get_activities() {
@@ -871,93 +783,49 @@ function update_activities_details(activity) {
   }
 }
 
-const top = computed(() => {
-  if (['Activity', 'Emails', 'Comments'].includes(title.value)) {
-    return '32.3%'
+// what an empty tab says; its action sits in the tab's header
+const emptyState = computed(() => {
+  const states = {
+    Emails: {
+      title: __('No emails yet'),
+      description: __('Emails sent to or from this record show up here.'),
+      icon: EmailIcon,
+    },
+    Comments: {
+      title: __('No comments yet'),
+      description: __('Comment to discuss this record with your team.'),
+      icon: CommentIcon,
+    },
+    Calls: {
+      title: __('No calls yet'),
+      description: __('Calls you make or log for this record show up here.'),
+      icon: PhoneIcon,
+    },
+    Notes: {
+      title: __('No notes yet'),
+      description: __('Add a note to keep track of what you learn.'),
+      icon: NoteIcon,
+    },
+    Tasks: {
+      title: __('No tasks yet'),
+      description: __('Add a task to plan the next step.'),
+      icon: TaskIcon,
+    },
+    Attachments: {
+      title: __('No attachments yet'),
+      description: __('Files attached to this record show up here.'),
+      icon: AttachmentIcon,
+    },
   }
-  return '30%'
-})
-
-const emptyText = computed(() => {
-  let text = __('No Activities Found')
-  if (title.value == 'Emails') {
-    text = __('No Emails Found')
-  } else if (title.value == 'Comments') {
-    text = __('No Comments Found')
-  } else if (title.value == 'Data') {
-    text = __('No Data Fields Added Yet')
-  } else if (title.value == 'Calls') {
-    text = __('No Call History')
-  } else if (title.value == 'Notes') {
-    text = __('No Notes Found')
-  } else if (title.value == 'Tasks') {
-    text = __('No Tasks Found')
-  } else if (title.value == 'Attachments') {
-    text = __('No Attachments Found')
-  } else if (title.value == 'WhatsApp') {
-    text = hasMobileNumber.value
-      ? __('No WhatsApp Messages Found')
-      : __('No Mobile Number')
-  }
-  return text
-})
-
-const emptyTextDescription = computed(() => {
-  let description = __(
-    'There are no activities to display here. Go ahead and make some changes.',
+  return (
+    states[title.value] || {
+      title: __('No activity yet'),
+      description: __(
+        'Changes, emails, comments and calls on this record show up here.',
+      ),
+      icon: ActivityIcon,
+    }
   )
-  if (title.value == 'Emails') {
-    description = __(
-      'No emails found in your inbox. New messages will appear here soon.',
-    )
-  } else if (title.value == 'Comments') {
-    description = __('Be the first to add one.')
-  } else if (title.value == 'Data') {
-    description = __('No data fields have been added yet.')
-  } else if (title.value == 'Calls') {
-    description = __(
-      'No recent calls to display. Log a call or call someone now!',
-    )
-  } else if (title.value == 'Notes') {
-    description = __(
-      'Nothing here for now. Add a note to keep track of things.',
-    )
-  } else if (title.value == 'Tasks') {
-    description = __(
-      'Nothing to do at the moment. Start organizing by adding one here.',
-    )
-  } else if (title.value == 'Attachments') {
-    description = __(
-      'No files have been attached yet. Upload files to see them here.',
-    )
-  } else if (title.value == 'WhatsApp') {
-    description = hasMobileNumber.value
-      ? __('Start a conversation now!')
-      : __('Add a mobile number to start a WhatsApp conversation.')
-  }
-  return description
-})
-
-const emptyTextIcon = computed(() => {
-  let icon = ActivityIcon
-  if (title.value == 'Emails') {
-    icon = EmailIcon
-  } else if (title.value == 'Comments') {
-    icon = CommentIcon
-  } else if (title.value == 'Data') {
-    icon = DetailsIcon
-  } else if (title.value == 'Calls') {
-    icon = PhoneIcon
-  } else if (title.value == 'Notes') {
-    icon = NoteIcon
-  } else if (title.value == 'Tasks') {
-    icon = TaskIcon
-  } else if (title.value == 'Attachments') {
-    icon = AttachmentIcon
-  } else if (title.value == 'WhatsApp') {
-    icon = WhatsAppIcon
-  }
-  return h(icon, { class: 'text-ink-gray-4' })
 })
 
 function timelineIcon(activity_type, is_lead) {
@@ -971,6 +839,9 @@ function timelineIcon(activity_type, is_lead) {
       break
     case 'comment':
       icon = CommentIcon
+      break
+    case 'event':
+      icon = CalendarIcon
       break
     case 'incoming_call':
       icon = InboundCallIcon
@@ -1003,7 +874,7 @@ watch([reload, reload_email], ([reload_value, reload_email_value]) => {
 })
 
 function scroll(hash) {
-  if (['tasks', 'notes'].includes(route.hash?.slice(1))) return
+  if (['tasks', 'notes', 'events'].includes(route.hash?.slice(1))) return
   setTimeout(() => {
     let el
     if (!hash) {

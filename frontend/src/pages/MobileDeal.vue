@@ -52,7 +52,12 @@
       />
     </div>
   </div>
-  <div v-if="doc.name" class="flex h-full overflow-hidden">
+  <SLAGlanceRow
+    v-if="doc.name && doc.sla_status"
+    v-model="doc"
+    @updateField="updateField"
+  />
+  <div v-if="doc.name && areScriptsReady" class="flex h-full overflow-hidden">
     <Tabs
       v-model="activeTab"
       as="div"
@@ -60,12 +65,7 @@
       class="flex flex-1 overflow-auto flex-col [&_[role='tab']]:px-1 [&_[role='tab']]:shrink-0 [&_[role='tablist']]:px-3 [&_[role='tablist']]:min-h-[45px] [&_[role='tablist']]:gap-[22px] [&>[role='tabpanel']:not([hidden])]:flex [&>[role='tabpanel']:not([hidden])]:grow [&>[data-slot=tab-list]]:overflow-x-auto [&_[data-slot=tab-indicator]]:translate-y-0 [&>[data-slot=tab-panel]]:min-h-0 [&>[data-slot=tab-panel]]:flex-col [&>[data-slot=tab-panel]]:overflow-auto"
     >
       <template #tab-panel="{ tab }">
-        <div v-if="tab.name == 'Details'">
-          <SLASection
-            v-if="doc.sla_status"
-            v-model="doc"
-            @updateField="updateField"
-          />
+        <div v-if="tab.name == 'Details' && !tab.component">
           <div
             v-if="sections.data"
             class="flex flex-1 flex-col justify-between overflow-hidden"
@@ -83,15 +83,7 @@
                   <Link
                     value=""
                     doctype="Contact"
-                    :grouping="
-                      doc.organization
-                        ? {
-                            filters: { company_name: doc.organization },
-                            label: __('Contacts at {0}', [doc.organization]),
-                            otherLabel: __('Other contacts'),
-                          }
-                        : null
-                    "
+                    :groups="dealContactGroups(doc.organization)"
                     :onCreate="
                       (value, close) => {
                         _contact = {
@@ -192,18 +184,10 @@
                             </div>
                           </div>
                         </template>
-                        <div
-                          class="flex flex-col gap-1.5 text-base text-ink-gray-8"
-                        >
-                          <div class="flex items-center gap-3 pb-1.5 pl-1 pt-4">
-                            <Email2Icon class="h-4 w-4" />
-                            {{ contact.email }}
-                          </div>
-                          <div class="flex items-center gap-3 p-1 py-1.5">
-                            <PhoneIcon class="h-4 w-4" />
-                            {{ contact.mobile_no }}
-                          </div>
-                        </div>
+                        <DealContactDetails
+                          :contact="contact"
+                          :reload="reloadContactDetails"
+                        />
                       </CollapsibleSection>
                     </div>
                     <div
@@ -215,7 +199,7 @@
                     v-else
                     class="flex h-20 items-center justify-center text-base text-ink-gray-5"
                   >
-                    {{ __('No Contacts Added') }}
+                    {{ __('No contacts yet') }}
                   </div>
                 </div>
               </template>
@@ -278,10 +262,11 @@ import DeleteLinkedDocModal from '@/components/DeleteLinkedDocModal.vue'
 import ErrorPage from '@/components/ErrorPage.vue'
 import Icon from '@/components/Icon.vue'
 import DetailsIcon from '@/components/Icons/DetailsIcon.vue'
+import EventIcon from '@/components/Icons/EventIcon.vue'
 import LoadingIndicator from '@/components/Icons/LoadingIndicator.vue'
 import ActivityIcon from '@/components/Icons/ActivityIcon.vue'
 import EmailIcon from '@/components/Icons/EmailIcon.vue'
-import Email2Icon from '@/components/Icons/Email2Icon.vue'
+import DealContactDetails from '@/components/DealContactDetails.vue'
 import CommentIcon from '@/components/Icons/CommentIcon.vue'
 import PhoneIcon from '@/components/Icons/PhoneIcon.vue'
 import TaskIcon from '@/components/Icons/TaskIcon.vue'
@@ -300,8 +285,9 @@ import AssignTo from '@/components/AssignTo.vue'
 import ContactModal from '@/components/Modals/ContactModal.vue'
 import CollapsibleSection from '@/components/CollapsibleSection.vue'
 import Link from '@/components/Controls/Link.vue'
+import { dealContactGroups } from '@/utils/fieldTransforms'
 import SidePanelLayout from '@/components/SidePanelLayout.vue'
-import SLASection from '@/components/SLASection.vue'
+import SLAGlanceRow from '@/components/SLAGlanceRow.vue'
 import CustomActions from '@/components/CustomActions.vue'
 import { setupCustomizations, isTranslatable } from '@/utils'
 import { withRecipientConfirmation } from '@/utils/whatsappRecipient'
@@ -311,11 +297,14 @@ import { globalStore } from '@/stores/global'
 import { statusesStore } from '@/stores/statuses'
 import { getMeta } from '@/stores/meta'
 import { useDocument } from '@/data/document'
+import { useScriptsReady } from '@/composables/useScriptsReady'
+import { mergeFormTabs } from '@/utils/formTabs'
 import { isMobileView } from '@/composables/settings'
 import { whatsappEnabled } from '@/composables/whatsapp'
 import { callEnabled } from '@/composables/telephony'
 import { canViewQuotations } from '@/composables/erpnext'
 import { useActiveTabManager } from '@/composables/useActiveTabManager'
+import { useStorage } from '@vueuse/core'
 import { useVisitedRecords } from '@/composables/useVisitedRecords'
 import {
   createResource,
@@ -352,8 +341,11 @@ const {
   assignees,
   document,
   scripts,
+  hasNoPageScripts,
   error,
 } = useDocument('CRM Deal', props.dealId)
+// held until the page scripts ran, so a tab or field one hides never shows first
+const areScriptsReady = useScriptsReady(document, hasNoPageScripts)
 
 const doc = computed(() => document.doc || {})
 
@@ -477,6 +469,12 @@ const tabs = computed(() => {
       iconLeft: DetailsIcon,
     },
     {
+      name: 'Events',
+      value: 'events',
+      label: __('Events'),
+      iconLeft: EventIcon,
+    },
+    {
       name: 'Calls',
       value: 'calls',
       label: __('Calls'),
@@ -516,9 +514,9 @@ const tabs = computed(() => {
       condition: () => canViewQuotations.value,
     },
   ]
-  return tabOptions.filter((tab) => (tab.condition ? tab.condition() : true))
+  return mergeFormTabs(tabOptions, document.tabs)
 })
-const { activeTab } = useActiveTabManager(tabs, 'lastDealTab')
+const { activeTab } = useActiveTabManager(tabs, useStorage('lastDealTab', ''))
 
 const sections = createResource({
   url: 'crm.fcrm.doctype.crm_fields_layout.crm_fields_layout.get_sidepanel_sections',
@@ -642,6 +640,9 @@ const dealContacts = createResource({
         full_name: contact.full_name,
         email: contact.email,
         mobile_no: contact.mobile_no,
+        email_ids: contact.email_ids,
+        phone_nos: contact.phone_nos,
+        can_write: contact.can_write,
         image: contact.image,
         is_primary: contact.is_primary,
         opened: index === 0,
@@ -649,6 +650,11 @@ const dealContacts = createResource({
     })
   },
 })
+
+// A contact's primary email/mobile is copied onto the deal, so reload both
+function reloadContactDetails() {
+  return Promise.all([dealContacts.reload(), document.reload()])
+}
 
 function updateField(name, value) {
   value = Array.isArray(name) ? '' : value

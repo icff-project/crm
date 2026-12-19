@@ -1,9 +1,21 @@
+<template>
+  <EventModal
+    v-if="showEventModal"
+    v-model="showEventModal"
+    :event="activeEvent"
+    :doctype="doctype"
+    :docname="doc?.name"
+  />
+</template>
 <script setup>
+import EventModal from '@/components/Modals/EventModal.vue'
+import { showEventModal, activeEvent } from '@/composables/event'
 import { useDoctypeModal } from '@/composables/doctypeModal'
 import { useTelemetry } from '@framework/ui/telemetry'
 import { useCrmOnboarding } from '@/composables/onboarding'
 import { call } from 'frappe-ui'
 import { useRoute, useRouter } from 'vue-router'
+import { withHash } from '@/utils/activityHash'
 
 const props = defineProps({
   doctype: { type: String, default: '' },
@@ -15,6 +27,12 @@ const activities = defineModel({ type: Object })
 const { showModal } = useDoctypeModal()
 const { completeStep } = useCrmOnboarding()
 const { capture } = useTelemetry()
+
+// Event
+function showEvent(e) {
+  showEventModal.value = true
+  activeEvent.value = e
+}
 
 // Tasks
 function showTask(task) {
@@ -119,12 +137,13 @@ function redirect(tabName) {
   if (route.name == 'Lead' || route.name == 'Deal') {
     let hash = '#' + tabName
     if (route.hash != hash) {
-      router.push({ ...route, hash })
+      router.push(withHash(route, hash))
     }
   }
 }
 
 defineExpose({
+  showEvent,
   showTask,
   deleteTask,
   updateTaskStatus,
